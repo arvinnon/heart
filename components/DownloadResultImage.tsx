@@ -125,7 +125,7 @@ function drawScoreBar(
   }
 }
 
-function renderStoryImage(props: DownloadResultImageProps, type: FileType): string {
+function renderStoryCanvas(props: DownloadResultImageProps): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = STORY_WIDTH;
   canvas.height = STORY_HEIGHT;
@@ -257,11 +257,27 @@ function renderStoryImage(props: DownloadResultImageProps, type: FileType): stri
   ctx.font = "500 22px Space Grotesk, system-ui, sans-serif";
   ctx.fillText(`findingjowa.app/result/${props.slug}`, 120, 1818);
 
-  if (type === "png") {
-    return canvas.toDataURL("image/png");
-  }
+  return canvas;
+}
 
-  return canvas.toDataURL("image/jpeg", 0.93);
+function canvasToBlob(canvas: HTMLCanvasElement, type: FileType): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const mimeType = type === "png" ? "image/png" : "image/jpeg";
+    const quality = type === "png" ? undefined : 0.93;
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          reject(new Error("Failed to render image blob."));
+          return;
+        }
+
+        resolve(blob);
+      },
+      mimeType,
+      quality
+    );
+  });
 }
 
 export function DownloadResultImage(props: DownloadResultImageProps) {
@@ -270,11 +286,41 @@ export function DownloadResultImage(props: DownloadResultImageProps) {
   async function download(type: FileType) {
     try {
       setDownloading(type);
-      const dataUrl = renderStoryImage(props, type);
+      const canvas = renderStoryCanvas(props);
+      const blob = await canvasToBlob(canvas, type);
+      const extension = type === "jpeg" ? "jpg" : "png";
+      const fileName = `finding-jowa-${props.slug}.${extension}`;
+      const file = new File([blob], fileName, { type: blob.type });
+
+      if (
+        typeof navigator !== "undefined" &&
+        typeof navigator.share === "function" &&
+        typeof navigator.canShare === "function" &&
+        navigator.canShare({ files: [file] })
+      ) {
+        try {
+          await navigator.share({
+            files: [file],
+            title: "Finding Jowa Result"
+          });
+          return;
+        } catch (shareError) {
+          if (shareError instanceof DOMException && shareError.name === "AbortError") {
+            return;
+          }
+        }
+      }
+
+      const blobUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      link.href = dataUrl;
-      link.download = `finding-jowa-${props.slug}.${type === "jpeg" ? "jpg" : "png"}`;
+      link.href = blobUrl;
+      link.download = fileName;
+      link.rel = "noopener";
+      link.target = "_blank";
+      document.body.appendChild(link);
       link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
     } finally {
       setDownloading(null);
     }
